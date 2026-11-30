@@ -1,9 +1,10 @@
 package ledger
 
+import "context"
+
 type AccountRepository interface {
 	AddAccount(account *Account) error
-	IsAccountExist(account *Account) (bool, error)
-	IsAccountExistByID(accountID AccountID) (bool, error)
+	FindByID(ctx context.Context, accountID AccountID) (Account, error)
 }
 
 type TransactionRepository interface {

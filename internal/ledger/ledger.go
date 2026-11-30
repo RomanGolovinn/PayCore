@@ -27,20 +27,21 @@ func (l *Ledger) PostTransaction(ctx context.Context, ptc PostTransactionCommand
 	var currency Currency
 	entries := make([]Entry, 0, len(ptc.Postings))
 	for _, posting := range ptc.Postings {
-		if isExist, err := l.AccountRepository.IsAccountExistByID(posting.AccountID); err != nil {
-			return fmt.Errorf("check account existence: %w", err)
-		} else if !isExist {
-			return InvalidAccountError
+		account, err := l.AccountRepository.FindByID(ctx, posting.AccountID)
+		if err != nil {
+			return fmt.Errorf("load account: %w", err)
 		}
 
 		if posting.Money.Amount == 0 {
 			return InvalidEntryAmountError
 		}
 
-		var err error
 		currency, err = l.currencyCheck(currency, posting.Money.Currency)
 		if err != nil {
 			return err
+		}
+		if account.Currency != posting.Money.Currency {
+			return AccountCurrencyMismatchError
 		}
 		totalSum, err = addAmount(totalSum, posting.Money.Amount)
 		if err != nil {
