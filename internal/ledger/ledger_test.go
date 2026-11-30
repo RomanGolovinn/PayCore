@@ -197,6 +197,50 @@ func TestLedgerPostTransactionPreservesStorageError(t *testing.T) {
 	}
 }
 
+func TestLedgerPostTransactionAccountCurrency(t *testing.T) {
+	t.Parallel()
+
+	for _, test := range []struct {
+		name       string
+		currencies [2]Currency
+		wantErr    error
+	}{
+		{name: "matching EUR accounts", currencies: [2]Currency{EUR, EUR}},
+		{name: "source currency mismatch", currencies: [2]Currency{USD, EUR}, wantErr: AccountCurrencyMismatchError},
+		{name: "destination currency mismatch", currencies: [2]Currency{EUR, USD}, wantErr: AccountCurrencyMismatchError},
+	} {
+		t.Run(test.name, func(t *testing.T) {
+			t.Parallel()
+			a, b := AccountID(uuid.New()), AccountID(uuid.New())
+			accounts := &fakeAccountRepository{accounts: map[AccountID]Account{
+				a: {AccountID: a, Currency: test.currencies[0]},
+				b: {AccountID: b, Currency: test.currencies[1]},
+			}}
+			transactions := &fakeTransactionRepository{}
+			ledger := NewLedger(accounts, transactions)
+			postings := []Posting{posting(a, -100, EUR), posting(b, 100, EUR)}
+
+			err := ledger.PostTransaction(context.Background(), PostTransactionCommand{Postings: postings})
+			if !errors.Is(err, test.wantErr) {
+				t.Fatalf("error = %v, want %v", err, test.wantErr)
+			}
+			if transactions.called != (test.wantErr == nil) {
+				t.Fatalf("repository called = %v, want %v", transactions.called, test.wantErr == nil)
+			}
+			if test.wantErr == nil {
+				if len(transactions.transaction.entries) != len(postings) {
+					t.Fatal("saved entry count differs from postings")
+				}
+				for i, entry := range transactions.transaction.entries {
+					if entry.AccountID != postings[i].AccountID || entry.Money != postings[i].Money {
+						t.Fatalf("saved entry %d differs from posting", i)
+					}
+				}
+			}
+		})
+	}
+}
+
 func posting(accountID AccountID, amount Amount, currency Currency) Posting {
 	return Posting{
 		AccountID: accountID,
@@ -208,15 +252,15 @@ func posting(accountID AccountID, amount Amount, currency Currency) Posting {
 }
 
 func existingAccounts(accountIDs ...AccountID) *fakeAccountRepository {
-	accounts := make(map[AccountID]bool, len(accountIDs))
+	accounts := make(map[AccountID]Account, len(accountIDs))
 	for _, accountID := range accountIDs {
-		accounts[accountID] = true
+		accounts[accountID] = Account{AccountID: accountID, Currency: USD}
 	}
 	return &fakeAccountRepository{accounts: accounts}
 }
 
 type fakeAccountRepository struct {
-	accounts map[AccountID]bool
+	accounts map[AccountID]Account
 	err      error
 }
 
@@ -224,15 +268,18 @@ func (r *fakeAccountRepository) AddAccount(*Account) error {
 	return nil
 }
 
-func (r *fakeAccountRepository) IsAccountExist(account *Account) (bool, error) {
-	return r.IsAccountExistByID(account.AccountID)
-}
-
-func (r *fakeAccountRepository) IsAccountExistByID(accountID AccountID) (bool, error) {
-	if r.err != nil {
-		return false, r.err
+func (r *fakeAccountRepository) FindByID(ctx context.Context, accountID AccountID) (Account, error) {
+	if err := ctx.Err(); err != nil {
+		return Account{}, err
 	}
-	return r.accounts[accountID], nil
+	if r.err != nil {
+		return Account{}, r.err
+	}
+	account, ok := r.accounts[accountID]
+	if !ok {
+		return Account{}, InvalidAccountError
+	}
+	return account, nil
 }
 
 type fakeTransactionRepository struct {
