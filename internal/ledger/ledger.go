@@ -15,43 +15,37 @@ func NewLedger(accountRepository AccountRepository, transactionRepository Transa
 	return &Ledger{AccountRepository: accountRepository, TransactionRepository: transactionRepository}
 }
 
-func (l *Ledger) PostTransaction(ctx context.Context, ptc PostTransactionCommand) error {
+func (l *Ledger) post(ctx context.Context, entries []Entry) error {
 	if err := ctx.Err(); err != nil {
 		return err
 	}
-	if len(ptc.Postings) < 2 {
+	if len(entries) < 2 {
 		return InvalidPostingsCountError
 	}
 
 	var totalSum Amount
 	var currency Currency
-	entries := make([]Entry, 0, len(ptc.Postings))
-	for _, posting := range ptc.Postings {
-		account, err := l.AccountRepository.FindByID(ctx, posting.AccountID)
+	for _, entry := range entries {
+		account, err := l.AccountRepository.FindByID(ctx, entry.AccountID)
 		if err != nil {
 			return fmt.Errorf("load account: %w", err)
 		}
 
-		if posting.Money.Amount == 0 {
+		if entry.Money.Amount == 0 {
 			return InvalidEntryAmountError
 		}
 
-		currency, err = l.currencyCheck(currency, posting.Money.Currency)
+		currency, err = l.currencyCheck(currency, entry.Money.Currency)
 		if err != nil {
 			return err
 		}
-		if account.Currency != posting.Money.Currency {
+		if account.Currency != entry.Money.Currency {
 			return AccountCurrencyMismatchError
 		}
-		totalSum, err = addAmount(totalSum, posting.Money.Amount)
+		totalSum, err = addAmount(totalSum, entry.Money.Amount)
 		if err != nil {
 			return err
 		}
-
-		entries = append(entries, Entry{
-			AccountID: posting.AccountID,
-			Money:     posting.Money,
-		})
 	}
 	if totalSum != 0 {
 		return InvalidTransactionAmountError
@@ -60,9 +54,7 @@ func (l *Ledger) PostTransaction(ctx context.Context, ptc PostTransactionCommand
 		return err
 	}
 
-	transaction := Transaction{
-		entries: entries,
-	}
+	transaction := Transaction{entries: entries}
 	_, err := l.TransactionRepository.AddTransaction(&transaction)
 	if err != nil {
 		return fmt.Errorf("add transaction: %w", err)
@@ -102,13 +94,4 @@ func addAmount(left, right Amount) (Amount, error) {
 	}
 
 	return left + right, nil
-}
-
-type PostTransactionCommand struct {
-	Postings []Posting
-}
-
-type Posting struct {
-	AccountID AccountID
-	Money     Money
 }

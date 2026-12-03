@@ -18,7 +18,7 @@ func TestLedgerPostTransaction(t *testing.T) {
 
 	tests := []struct {
 		name              string
-		postings          []Posting
+		postings          []Entry
 		accountRepository *fakeAccountRepository
 		wantErr           error
 		wantSaved         bool
@@ -26,9 +26,9 @@ func TestLedgerPostTransaction(t *testing.T) {
 	}{
 		{
 			name: "posts balanced transaction with two entries",
-			postings: []Posting{
-				posting(accountA, -100, USD),
-				posting(accountB, 100, USD),
+			postings: []Entry{
+				entry(accountA, -100, USD),
+				entry(accountB, 100, USD),
 			},
 			accountRepository: existingAccounts(accountA, accountB),
 			wantSaved:         true,
@@ -36,10 +36,10 @@ func TestLedgerPostTransaction(t *testing.T) {
 		},
 		{
 			name: "posts balanced transaction with multiple entries",
-			postings: []Posting{
-				posting(accountA, -100, USD),
-				posting(accountB, 97, USD),
-				posting(accountC, 3, USD),
+			postings: []Entry{
+				entry(accountA, -100, USD),
+				entry(accountB, 97, USD),
+				entry(accountC, 3, USD),
 			},
 			accountRepository: existingAccounts(accountA, accountB, accountC),
 			wantSaved:         true,
@@ -52,81 +52,81 @@ func TestLedgerPostTransaction(t *testing.T) {
 		},
 		{
 			name: "rejects transaction with one posting",
-			postings: []Posting{
-				posting(accountA, 100, USD),
+			postings: []Entry{
+				entry(accountA, 100, USD),
 			},
 			accountRepository: existingAccounts(accountA),
 			wantErr:           InvalidPostingsCountError,
 		},
 		{
 			name: "rejects missing account",
-			postings: []Posting{
-				posting(accountA, -100, USD),
-				posting(accountB, 100, USD),
+			postings: []Entry{
+				entry(accountA, -100, USD),
+				entry(accountB, 100, USD),
 			},
 			accountRepository: existingAccounts(accountA),
 			wantErr:           InvalidAccountError,
 		},
 		{
 			name: "preserves account repository error",
-			postings: []Posting{
-				posting(accountA, -100, USD),
-				posting(accountB, 100, USD),
+			postings: []Entry{
+				entry(accountA, -100, USD),
+				entry(accountB, 100, USD),
 			},
 			accountRepository: &fakeAccountRepository{err: repositoryError},
 			wantErr:           repositoryError,
 		},
 		{
 			name: "rejects zero amount",
-			postings: []Posting{
-				posting(accountA, 0, USD),
-				posting(accountB, 0, USD),
+			postings: []Entry{
+				entry(accountA, 0, USD),
+				entry(accountB, 0, USD),
 			},
 			accountRepository: existingAccounts(accountA, accountB),
 			wantErr:           InvalidEntryAmountError,
 		},
 		{
 			name: "rejects empty currency",
-			postings: []Posting{
-				posting(accountA, -100, ""),
-				posting(accountB, 100, ""),
+			postings: []Entry{
+				entry(accountA, -100, ""),
+				entry(accountB, 100, ""),
 			},
 			accountRepository: existingAccounts(accountA, accountB),
 			wantErr:           InvalidCurrencyError,
 		},
 		{
 			name: "rejects unsupported currency",
-			postings: []Posting{
-				posting(accountA, -100, Currency("BTC")),
-				posting(accountB, 100, Currency("BTC")),
+			postings: []Entry{
+				entry(accountA, -100, Currency("BTC")),
+				entry(accountB, 100, Currency("BTC")),
 			},
 			accountRepository: existingAccounts(accountA, accountB),
 			wantErr:           InvalidCurrencyError,
 		},
 		{
 			name: "rejects mixed currencies",
-			postings: []Posting{
-				posting(accountA, -100, USD),
-				posting(accountB, 100, EUR),
+			postings: []Entry{
+				entry(accountA, -100, USD),
+				entry(accountB, 100, EUR),
 			},
 			accountRepository: existingAccounts(accountA, accountB),
 			wantErr:           InvalidCurrencyError,
 		},
 		{
 			name: "rejects unbalanced transaction",
-			postings: []Posting{
-				posting(accountA, -100, USD),
-				posting(accountB, 90, USD),
+			postings: []Entry{
+				entry(accountA, -100, USD),
+				entry(accountB, 90, USD),
 			},
 			accountRepository: existingAccounts(accountA, accountB),
 			wantErr:           InvalidTransactionAmountError,
 		},
 		{
 			name: "rejects amount overflow",
-			postings: []Posting{
-				posting(accountA, Amount(math.MaxInt64), USD),
-				posting(accountB, 1, USD),
-				posting(accountC, Amount(math.MinInt64), USD),
+			postings: []Entry{
+				entry(accountA, Amount(math.MaxInt64), USD),
+				entry(accountB, 1, USD),
+				entry(accountC, Amount(math.MinInt64), USD),
 			},
 			accountRepository: existingAccounts(accountA, accountB, accountC),
 			wantErr:           AmountOverflowError,
@@ -140,9 +140,7 @@ func TestLedgerPostTransaction(t *testing.T) {
 			transactions := &fakeTransactionRepository{}
 			ledger := NewLedger(test.accountRepository, transactions)
 
-			err := ledger.PostTransaction(context.Background(), PostTransactionCommand{
-				Postings: test.postings,
-			})
+			err := ledger.post(context.Background(), test.postings)
 
 			if !errors.Is(err, test.wantErr) {
 				t.Fatalf("PostTransaction() error = %v, want %v", err, test.wantErr)
@@ -166,7 +164,7 @@ func TestLedgerPostTransactionContextCancellation(t *testing.T) {
 	transactions := &fakeTransactionRepository{}
 	ledger := NewLedger(existingAccounts(), transactions)
 
-	err := ledger.PostTransaction(ctx, PostTransactionCommand{})
+	err := ledger.post(ctx, nil)
 
 	if !errors.Is(err, context.Canceled) {
 		t.Fatalf("PostTransaction() error = %v, want %v", err, context.Canceled)
@@ -185,11 +183,9 @@ func TestLedgerPostTransactionPreservesStorageError(t *testing.T) {
 	transactions := &fakeTransactionRepository{err: storageError}
 	ledger := NewLedger(existingAccounts(accountA, accountB), transactions)
 
-	err := ledger.PostTransaction(context.Background(), PostTransactionCommand{
-		Postings: []Posting{
-			posting(accountA, -100, USD),
-			posting(accountB, 100, USD),
-		},
+	err := ledger.post(context.Background(), []Entry{
+		entry(accountA, -100, USD),
+		entry(accountB, 100, USD),
 	})
 
 	if !errors.Is(err, storageError) {
@@ -218,9 +214,9 @@ func TestLedgerPostTransactionAccountCurrency(t *testing.T) {
 			}}
 			transactions := &fakeTransactionRepository{}
 			ledger := NewLedger(accounts, transactions)
-			postings := []Posting{posting(a, -100, EUR), posting(b, 100, EUR)}
+			postings := []Entry{entry(a, -100, EUR), entry(b, 100, EUR)}
 
-			err := ledger.PostTransaction(context.Background(), PostTransactionCommand{Postings: postings})
+			err := ledger.post(context.Background(), postings)
 			if !errors.Is(err, test.wantErr) {
 				t.Fatalf("error = %v, want %v", err, test.wantErr)
 			}
@@ -241,8 +237,8 @@ func TestLedgerPostTransactionAccountCurrency(t *testing.T) {
 	}
 }
 
-func posting(accountID AccountID, amount Amount, currency Currency) Posting {
-	return Posting{
+func entry(accountID AccountID, amount Amount, currency Currency) Entry {
+	return Entry{
 		AccountID: accountID,
 		Money: Money{
 			Amount:   amount,
